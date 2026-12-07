@@ -1,0 +1,27 @@
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import cookieParser from 'cookie-parser';
+import rateLimit from 'express-rate-limit';
+import { config } from './config/env.js';
+import { createDataService } from './services/data_service.js';
+import { createGroqService } from './services/groq_service.js';
+import { createAuthService } from './services/auth_service.js';
+import { createJdAnalysisService } from './services/jd_analysis_service.js';
+import { createMatchingService } from './services/matching_service.js';
+import { createRouter } from './controllers/app_router.js';
+import { errorHandler } from './utils/errors.js';
+
+const app = express();
+app.disable('x-powered-by');
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+app.use(cors({ origin: config.clientOrigin, credentials: true }));
+app.use(express.json({ limit: '256kb' }));
+app.use(cookieParser());
+const data = await createDataService(config.dataFile);
+const groq = createGroqService(config);
+const aiLimiter = rateLimit({ windowMs: 60_000, limit: 12, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: { code: 'RATE_LIMITED', message: 'Too many AI requests. Wait a minute and retry.' } } });
+app.use('/api', createRouter({ config, data, groq, auth: createAuthService(config), jdAnalysis: createJdAnalysisService(config, groq), matching: createMatchingService(config, data, groq), aiLimiter }));
+app.use((req, _res, next) => next(Object.assign(new Error(`Route ${req.method} ${req.path} not found.`), { status: 404, code: 'NOT_FOUND' })));
+app.use(errorHandler);
+app.listen(config.port, '127.0.0.1', () => console.log(`Career Compass TPO API listening at http://127.0.0.1:${config.port}`));
